@@ -295,18 +295,24 @@ This project is released under the license in `LICENSE`.
 
 ---
 
-<!-- ## 📚 Citation
+## 📚 Citation
 
-If you use Rank4Gen in your research, please cite:
+If you use Rank4Gen in your research, please cite the [EMNLP 2026 Findings paper](https://aclanthology.org/2026.findings-emnlp.942/):
 
 ```bibtex
-@misc{fan2026rank4genragpreferencealigneddocumentset,
-      title={Rank4Gen: RAG-Preference-Aligned Document Set Selection and Ranking}, 
-      author={Yongqi Fan and Yuxiang Chu and Zhentao Xia and Xiaoyang Chen and Jie Liu and Haijin Liang and Jin Ma and Ben He and Yingfei Sun and Dezhi Ye and Tong Ruan},
-      year={2026},
-      eprint={2601.11273},
-      archivePrefix={arXiv},
-      primaryClass={cs.IR},
-      url={https://arxiv.org/abs/2601.11273}, 
+@inproceedings{fan-etal-2026-rank4gen,
+    title = "{R}ank4{G}en: {RAG}-Preference-Aligned Document Set Selection and Ranking",
+    author = "Fan, Yongqi and Chu, Yuxiang and Xia, Zhentao and Chen, Xiaoyang and
+              Liu, Jie and Liang, Haijin and Ma, Jin and He, Ben and Sun, Yingfei and
+              Zhai, Jie and Ye, Dezhi and Ruan, Tong",
+    editor = "Lee, Hung-Yi and Dev, Sunipa and Li, Jessy and Elliott, Desmond",
+    booktitle = "Findings of the {A}ssociation for {C}omputational {L}inguistics: {EMNLP} 2026",
+    month = oct,
+    year = "2026",
+    address = "Budapest, Hungary",
+    publisher = "Association for Computational Linguistics",
+    url = "https://aclanthology.org/2026.findings-emnlp.942/",
+    doi = "10.18653/2026.findings-emnlp.942",
+    pages = "19847--19875"
 }
-``` -->
+```
