@@ -1,282 +1,231 @@
 # Rank4Gen
 
-## Introduction
+**Rank4Gen: RAG-Preference-Aligned Document Set Selection and Ranking**
 
-Welcome to **Rank4Gen** 🎉  
-We propose **Rank4Gen**: *RAG-Preference-Aligned Document Set Selection and Ranking*.
+Rank4Gen selects and orders a set of documents for a retrieval-augmented generation (RAG) system. The ranker uses the query, the candidate documents and a description of the target generator. The generator then answers the query using the selected documents.
 
 <div align="center">
-  <img src="figure/rank4gen_framework.png">
+  <img src="figure/rank4gen_framework.png" alt="Rank4Gen training and inference framework">
 </div>
 
----
+[Run the sample](#run-the-sample) · [Python demo](#python-demo) · [Training](#training) · [Resources](#resources) · [Citation](#-citation)
 
-## 📦 Installation
+## Run the sample
 
-Clone this repository and install dependencies:
+The [sample file](evaluation/input/sampled_data.jsonl) contains five English questions with 30 candidate documents each. Use it to check the pipeline from ranking through answer evaluation. The full paper benchmarks require their own evaluation inputs and settings.
+
+| Stage | Input | Output |
+| --- | --- | --- |
+| Rank | Five questions and their candidates | `runs/index/selected.jsonl` |
+| Generate | Selected documents in ranked order | `runs/index/sampled_data-Qwen2.5-7B-Instruct.jsonl` |
+| Evaluate | Answers and references | EM, F1 and count on stdout |
+
+**Verification scope.** The CPU scoring check and the batch and demo clients were exercised with the sample data. The clients used real tokenizers and local HTTP servers replaying saved outputs. Running the checkpoints with vLLM still requires GPU validation.
+
+### 1. Set up the client
+
+Run the commands in Bash on Linux with Python 3.12. After cloning, start every terminal in the repository root. Keep the client environment active for downloads, evaluation and the Python demo.
 
 ```bash
-git clone this repository
+git clone https://github.com/JOHNNY-fans/Rank4Gen.git
 cd Rank4Gen
-pip install -r requirements.txt
-````
-
----
-
-## 📁 Repository Structure
-
-```
-Rank4Gen/
-  code/                         # training scripts (SFT / DPO)
-  evaluation/
-    inference.py                # ranker inference (select & rank docs)
-    downstream_model_test.py    # downstream QA inference (RAG answering)
-    evaluate.py                 # evaluation metrics (EM/F1)
-    input/
-      sampled_data.jsonl        # example test file (provided)
-    selected_results/           # ranker-selected docs output
-    downstream_results/         # downstream QA outputs
-    model_descriptions/         # downstream model preference descriptions
-  figure/                       
-  LICENSE
-  README.md
-  requirements.txt
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install transformers==4.57.1 openai==1.109.1 'httpx[socks]==0.28.1' \
+  modelscope==1.31.0 huggingface_hub==0.36.0 'setuptools<81' \
+  tqdm==4.67.1 tabulate==0.9.0 'jinja2>=3.1'
 ```
 
----
+The client only loads tokenizers and configuration files. A Transformers warning about missing model backends is expected in this environment. Keep the server separate. The full [requirements file](requirements.txt) includes training packages and pins PyTorch 2.7.1, which conflicts with the PyTorch 2.8.0 dependency of the vLLM 0.11.0 Linux GPU wheel.
 
-## 🚀 Quick Start: Example (Ranker → Generator)
-
-```python
-from rank4gen.demo import Rank4GenDemo, Rank4GenDemoConfig
-
-# 1) Configure endpoints and model paths
-cfg = Rank4GenDemoConfig(
-    # Ranker
-    ranker_api_base="http://127.0.0.1:8800/v1",
-    ranker_model="Rank4Gen",
-    ranker_tokenizer_path="/path/to/ranker_tokenizer_or_model",
-    lang="en",
-    mode="index",
-    downstream_model_for_ranker_desc="Qwen2.5-7B-Instruct",  # used in Ranker system prompt
-
-    # Downstream Generator
-    downstream_api_base="http://127.0.0.1:8801/v1",
-    downstream_model="Qwen2.5-7B-Instruct",
-    downstream_model_path="/path/to/downstream_hf_model",
-)
-
-demo = Rank4GenDemo(cfg)
-
-# 2) One sample (same format as evaluation/input/*.jsonl)
-sample = {
-    "query": "On what day, month, and year was Ila Pant (an Indian politician) born?",
-    "answers": ["10 March 1938"],
-    "documents": [
-        {
-            "title": "Ila Pant",
-            "text": "ila pant... (born 10 march 1938) ... born in nainital district ... on 10 march 1938 ...",
-            "is_supporting": True,
-            "id": "1",
-        },
-        {
-            "title": "Sardar Vallabhbhai Patel death anniversary: Interesting facts about the Iron Man of India",
-            "text": "sardar vallabhbhai patel death anniversary ...",
-            "is_supporting": False,
-            "id": "2",
-        }
-        # ... (other docs)
-    ],
-}
-
-query = sample["query"]
-documents = sample["documents"]
-
-# 3) Run end-to-end: Ranker selects a set of docs -> Downstream answers using selected set
-out = demo.run(query, documents)
-
-print("Selected IDs (ordered):", out["ranked_ids"]) # ['1', '21', '22']
-print("Downstream Generator Answer:", out["answer"]) # Ila Pant was born on 10 March 1938.
-```
-
----
-
-## 🚀 Evaluation Pipeline
-
-The evaluation pipeline consists of **three steps**:
-
-1. **Run the Ranker** to select a subset of documents for each query
-2. **Run the downstream generator** to answer the query based on selected docs
-3. **Compute EM/F1** based on downstream answers
-
-We provide an example dataset at:
-
-```
-evaluation/input/sampled_data.jsonl
-```
-
----
-
-## 0️⃣ Start an OpenAI-Compatible Server (vLLM)
-
-Both the ranker inference script and the downstream QA script assume an **OpenAI-compatible** endpoint (`/v1/chat/completions`).
-You can host your model with vLLM like this:
+**Optional CPU check.** Score the [saved Qwen3-8B responses](evaluation/downstream_results/test-Qwen3-8B.jsonl) before downloading any models. The ranker and method flags here are display labels because the saved rows do not identify them.
 
 ```bash
-python -m vllm.entrypoints.openai.api_server \
-  --model /path/to/Rank4Gen \
-  --served-model-name Rank4Gen \
-  --port 8800
+python evaluation/evaluate.py \
+  --result_file evaluation/downstream_results/test-Qwen3-8B.jsonl \
+  --ranker unknown --method unknown --downstream_model Qwen3-8B \
+  --dataset_name sampled_data
 ```
 
-Then your API base URL is:
+Expect **EM 60%, F1 80%, Count 5** for this file only. The live example below uses a different generator.
 
-```text
-http://127.0.0.1:8800/v1
+### 2. Download the public checkpoints
+
+The example pairs the index-specific DPO ranker listed under [Resources](#resources) with [Qwen2.5-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct). The sample is already in the repository. You can skip the training datasets.
+
+```bash
+python - <<'PY'
+from modelscope import snapshot_download as download_ranker
+from huggingface_hub import snapshot_download as download_generator
+
+download_ranker("JohnnyFan/Rank4Gen-DPO-Qwen3-8B-index", local_dir="models/ranker")
+download_generator("Qwen/Qwen2.5-7B-Instruct", local_dir="models/generator")
+PY
 ```
 
-> If you run ranker and downstream model on different servers, start two vLLM servers with different `--port` and `--served-model-name`.
+Use the same directories on the client and server so the tokenizers match the weights. The scripts enable `trust_remote_code` when loading tokenizer or configuration files. Use trusted checkpoints.
 
----
+### 3. Start the two servers
 
-## 1️⃣ Ranker Inference (Document Selection & Ranking)
+Install [vLLM](https://docs.vllm.ai/en/v0.11.0/serving/openai_compatible_server.html) once in a separate environment on a compatible GPU host. The commands below assume both servers are local and each GPU has enough memory for its model and context.
 
-This step reads the test dataset (`jsonl`) and calls your deployed **Ranker** model to output selected document ids, then maps them back to original document texts.
-
-### Input (example)
-
-Each line in `evaluation/input/sampled_data.jsonl` follows:
-
-```json
-{
-  "id": "...",
-  "query": "...",
-  "answers": ["..."],
-  "documents": [
-    {"id": 1, "text": "..."},
-    {"id": 2, "text": "..."}
-  ]
-}
+```bash
+python3.12 -m venv .serve
+.serve/bin/python -m pip install vllm==0.11.0 transformers==4.57.1 \
+  openai==1.109.1 'httpx[socks]==0.28.1'
 ```
 
-### Run
+**Terminal A** runs the ranker on GPU 0.
+
+```bash
+CUDA_VISIBLE_DEVICES=0 .serve/bin/vllm serve models/ranker \
+  --host 127.0.0.1 --port 8800 --served-model-name Rank4Gen \
+  --max-model-len 40960
+```
+
+**Terminal B** runs the generator on GPU 1.
+
+```bash
+CUDA_VISIBLE_DEVICES=1 .serve/bin/vllm serve models/generator \
+  --host 127.0.0.1 --port 8801 --served-model-name Qwen2.5-7B-Instruct \
+  --max-model-len 32768
+```
+
+**Client terminal.** Wait for each server to respond and check the model IDs. Port 8800 should list `Rank4Gen` and port 8801 should list `Qwen2.5-7B-Instruct`.
+
+```bash
+curl -fsS http://127.0.0.1:8800/v1/models
+curl -fsS http://127.0.0.1:8801/v1/models
+```
+
+With **one GPU**, start only A, check port 8800 and complete step 4. Stop A to free GPU memory, run B with `CUDA_VISIBLE_DEVICES=0`, check port 8801 and continue with step 5. The Python demo needs both endpoints available during the same call.
+
+### 4. Select and rank documents
+
+Run [inference.py](evaluation/inference.py) in the client terminal. It passes `--api_url` directly to the OpenAI client, so include `/v1`. The description path is relative to the working directory. The value of `--downstream_model` selects a key in the [English descriptions](evaluation/model_descriptions/model_descriptions.json).
 
 ```bash
 python evaluation/inference.py \
   --input evaluation/input/sampled_data.jsonl \
-  --lang en \
-  --mode index|snapshot \
-  --tokenizer_path /path/to/ranker_tokenizer_or_model \
-  --model_name Rank4Gen \
+  --lang en --mode index --seed 42 \
+  --desc_file_en evaluation/model_descriptions/model_descriptions.json \
+  --downstream_model Qwen2.5-7B-Instruct \
+  --tokenizer_path models/ranker --model_name Rank4Gen \
   --api_url http://127.0.0.1:8800/v1 \
-  --downstream_model default \
-  --output_path evaluation/selected_results/sampled_data.selected.jsonl
+  --output_path runs/index/selected.jsonl
 ```
 
-### Output (downstream-ready)
+Check for five distinct sample IDs, zero skipped API calls and nonempty selections. An unparseable ranking can still produce a row with an empty document list.
 
-`evaluation/selected_results/sampled_data.selected.jsonl` will contain:
-
-```json
-{
-  "id": "...",
-  "query": "...",
-  "std_answer": "...",
-  "documents": [
-    {"id": 3, "text": "..."},
-    {"id": 7, "text": "..."}
-  ],
-  "answer": ""
-}
+```bash
+python - <<'PY'
+import json
+with open("runs/index/selected.jsonl", encoding="utf-8") as f:
+    rows = [json.loads(line) for line in f if line.strip()]
+assert len(rows) == len({r["id"] for r in rows}) == 5
+for row in rows:
+    ids = [doc["id"] for doc in row["documents"]]
+    print(row["id"], ids)
+    assert ids, f"Empty selection for {row['id']}"
+PY
 ```
 
----
+- For custom JSONL, provide a unique nonempty `id` or `sample_id`, a `query`, a nonempty `answers` list of strings and `documents` with unique numeric IDs and `text`. The ranker writes the first stripped reference to `std_answer`.
+- The parser extracts bracketed numeric IDs in order, removes duplicates and maps known IDs to the original document text. The output retains `id`, `query` and `source`, with an empty `answer` for the next step.
+- To try snapshot mode, download the dual-mode `JohnnyFan/Rank4Gen-DPO-Qwen3-8B` into a separate directory. Restart A and point `--tokenizer_path` at the same new directory. Use `--mode snapshot`, change `runs/index` to `runs/snapshot` throughout and label the evaluation `--method snapshot`. Snapshot previews are parsed back into the same document format.
 
-## 2️⃣ Downstream QA Inference (Answer Generation)
+### 5. Generate answers
 
-This step calls the downstream generator to produce answers conditioned on the **selected documents**.
-
-### Run
+[downstream_model_test.py](evaluation/downstream_model_test.py) uses all selected documents in order, subject to its prompt budget. It accepts an HTTP base URL ending in `/v1` or adds that suffix to a bare HTTP endpoint. Use a short served model name because it also becomes part of the filename.
 
 ```bash
 python evaluation/downstream_model_test.py \
-  --data_path evaluation/selected_results/sampled_data.selected.jsonl \
-  --output_dir evaluation/downstream_results \
-  --dataset_name sampled_data \
-  --model_name downstream_model_name \
-  --api_endpoint http://127.0.0.1:8800 \
-  --model_path /path/to/downstream_hf_model
+  --data_path runs/index/selected.jsonl \
+  --output_dir runs/index --dataset_name sampled_data \
+  --model_name Qwen2.5-7B-Instruct --model_path models/generator \
+  --api_endpoint http://127.0.0.1:8801/v1 \
+  --lang en --temperature_list 0
 ```
 
-### Output
+The output is `{output_dir}/{dataset_name}-{model_name}.jsonl`. Check coverage before scoring. The CLI can exit normally even when a request failed.
 
-The script writes a JSONL file to:
+```bash
+python - <<'PY'
+import json
+from collections import Counter
 
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+samples = read("evaluation/input/sampled_data.jsonl")
+results = read("runs/index/sampled_data-Qwen2.5-7B-Instruct.jsonl")
+print(Counter(r["status"] for r in results))
+assert Counter(r["id"] for r in results) == Counter(r["id"] for r in samples)
+for row in results:
+    assert row["status"] == "success" and row["answer"].strip(), row["id"]
+PY
 ```
-evaluation/downstream_results/sampled_data-downstream_model_name-all.jsonl
-```
 
-Each line includes:
-
-* the final prompt used (`final_prompt`)
-* raw model output (`raw-response`)
-* parsed `answer`
-* status (`success`, `failed_parsing`, `failed_all_attempts`)
-
----
-
-## 3️⃣ Evaluate EM/F1 (Answer Quality)
-
-Finally, compute EM/F1 on downstream answers:
+### 6. Score the answers
 
 ```bash
 python evaluation/evaluate.py \
-  --result_file evaluation/downstream_results/sampled_data-downstream_model_name-all.jsonl \
-  --ranker Rank4Gen \
-  --method index \
-  --downstream_model downstream_model_name \
-  --dataset_name sampled_data
+  --result_file runs/index/sampled_data-Qwen2.5-7B-Instruct.jsonl \
+  --ranker Rank4Gen --method index \
+  --downstream_model Qwen2.5-7B-Instruct --dataset_name sampled_data
 ```
 
-### Output Format (Console Table)
+[evaluate.py](evaluation/evaluate.py) compares `answer` with `std_answer` and prints EM and F1 as percentages plus a count. The five sample rows have no source label, so expect one row named `sampled_data` with `Count = 5` after a complete run. If any successful row has a nonempty `source`, the script groups by source instead.
 
-The evaluation script prints a compact table:
+**Retries and missing rows.** Both batch scripts resume by ID. Ranker API failures and downstream `failed_connection` rows are omitted, so rerun the affected stages to fill missing IDs. The generator retains `failed_parsing` and `failed_all_attempts` rows and skips them on resume. These rows score zero. Inspect `final_prompt`, `raw-response` or `error` when available. The parser expects `Answer:` or `**Answer:**`. Use fresh output paths to retry retained failures, replace empty rankings or change model settings.
 
-* Ranker
-* Method
-* Downstream_Model
-* DatasetName
-* EM / F1
+**Context limits.** The ranker budgets 40,960 tokens including 4,096 for output. For this generator the downstream script infers a 32,768-token context, reserves 8,192 tokens for budgeting and requests at most 2,048 output tokens per call. If you lower a server limit, check prompt lengths against that limit before running larger inputs.
 
----
+## Python demo
 
-## 🧪 Training Scripts (SFT / DPO)
+Use [evaluation/demo.py](evaluation/demo.py) from the repository root with both services running. The [notebook](evaluation/demo.ipynb) uses `from demo import ...` when launched inside `evaluation/`. This repository does not ship a `rank4gen.demo` module.
 
-Training scripts are provided under:
+```bash
+python - <<'PY'
+import json
+from evaluation.demo import Rank4GenDemo, Rank4GenDemoConfig
 
+cfg = Rank4GenDemoConfig(
+    ranker_api_base="http://127.0.0.1:8800/v1",
+    ranker_model="Rank4Gen",
+    ranker_tokenizer_path="models/ranker",
+    lang="en",
+    mode="index",
+    desc_file_en="evaluation/model_descriptions/model_descriptions.json",
+    downstream_model_for_ranker_desc="Qwen2.5-7B-Instruct",
+    downstream_api_base="http://127.0.0.1:8801/v1",
+    downstream_model="Qwen2.5-7B-Instruct",
+    downstream_model_path="models/generator",
+)
+with open("evaluation/input/sampled_data.jsonl", encoding="utf-8") as f:
+    sample = json.loads(next(f))
+out = Rank4GenDemo(cfg).run(sample["query"], sample["documents"])
+print("Parsed IDs", out["ranked_ids"])
+print("Selected IDs", [d["id"] for d in out["selected_docs"]])
+print(out["status"], out["answer"])
+PY
 ```
-code/
-  SFT/
-  DPO/
-```
 
-Each folder contains runnable `.sh` scripts to reproduce training.
+## Training
 
----
+The [SFT script](code/SFT/run-Rank4Gen-SFT-8B-Qwen3.sh) is a Megatron template. Configure the model, dataset and Megatron paths, GPU layout and a valid free `MASTER_PORT` such as `29500` before use. Its default `88888` is outside the valid port range. The [DPO script](code/DPO/run-Rank4Gen-DPO-8B-Qwen3.sh) is empty in this revision. The released DPO data and checkpoints are listed below.
 
 ## Resources
 
-The resources will be released publicly after the review period.
-
 ### 📦 Models
+
 | Model | Description |
 |:---------|:------------|
 | [**Rank4Gen-DPO-Qwen3-8B**](https://modelscope.cn/models/JohnnyFan/Rank4Gen-DPO-Qwen3-8B) | Built on Qwen3-8B with full SFT + DPO training, supporting both `/index` mode and snapshot mode. |
 | [**Rank4Gen-SFT-Qwen3-8B**](https://modelscope.cn/models/JohnnyFan/Rank4Gen-SFT-Qwen3-8B) | Built on Qwen3-8B with supervised fine-tuning (SFT) only, without DPO optimization. |
 | [**Rank4Gen-DPO-Qwen3-8B-index**](https://modelscope.cn/models/JohnnyFan/Rank4Gen-DPO-Qwen3-8B-index) | Built on Qwen3-8B with full SFT + DPO training, optimized specifically for `/index` mode inference. |
 | [**Rank4Gen-SFT-Qwen3-8B-index**](https://modelscope.cn/models/JohnnyFan/Rank4Gen-SFT-Qwen3-8B-index) | Built on Qwen3-8B with SFT-only training, tailored for `/index` mode usage. |
-
-Additional, stronger models will be released progressively. *To be released soon...*
 
 ### 📂 Datasets
 
@@ -287,6 +236,7 @@ We provide the training data used during the Rank4Gen experimental process.
 | [**PRISM_13K**](https://huggingface.co/datasets/Johnnyfans/PRISM_13K)   | The raw dataset used in the experiments of the paper |
 | [**Rank4Gen-SFT-dataset**](https://huggingface.co/datasets/Johnnyfans/Rank4Gen-SFT-dataset)   | Supervised fine-tuning (SFT) datasets based on PRISM_13K  |
 | [**Rank4Gen-DPO-dataset**](https://huggingface.co/datasets/Johnnyfans/Rank4Gen-DPO-dataset) | DPO datasets based on PRISM_13K |
+
 ---
 
 ## 📄 License
